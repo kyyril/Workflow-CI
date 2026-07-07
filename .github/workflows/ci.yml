@@ -1,0 +1,109 @@
+name: CI - MLflow Training Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      n_estimators:
+        description: 'Number of estimators'
+        required: false
+        default: '150'
+      max_depth:
+        description: 'Max depth (use None for unlimited)'
+        required: false
+        default: 'None'
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Miniconda
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          auto-activate-base: true
+          activate-environment: ''
+
+      - name: Install MLflow and dependencies
+        run: |
+          pip install mlflow==2.19.0 pandas numpy scikit-learn matplotlib seaborn
+
+      - name: Run MLflow Project
+        working-directory: MLProject
+        env:
+          N_ESTIMATORS: ${{ github.event.inputs.n_estimators || '150' }}
+          MAX_DEPTH: ${{ github.event.inputs.max_depth || 'None' }}
+          MIN_SAMPLES_SPLIT: '5'
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI || 'mlruns' }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          mlflow run . --experiment-name "Heart-Disease-CI" -P n_estimators=$N_ESTIMATORS -P max_depth=$MAX_DEPTH -P min_samples_split=$MIN_SAMPLES_SPLIT
+
+      - name: Upload MLflow artifacts to GitHub
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlflow-artifacts-${{ github.run_number }}
+          path: MLProject/mlruns/
+          retention-days: 30
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build and push Docker image using MLflow
+        working-directory: MLProject
+        run: |
+          MODEL_URI=$(python -c "
+          import mlflow
+          client = mlflow.MlflowClient()
+          versions = client.search_model_versions(\"name='HeartDiseaseClassifier'\")
+          if versions:
+              latest = sorted(versions, key=lambda x: int(x.version))[-1]
+              print(f'models:/HeartDiseaseClassifier/{latest.version}')
+          else:
+              print('mlruns')
+          " 2>/dev/null || echo "mlruns")
+          
+          RUN_ID=$(python -c "
+          import mlflow
+          client = mlflow.MlflowClient()
+          exp = client.get_experiment_by_name('Heart-Disease-CI')
+          if exp:
+              runs = client.search_runs(exp.experiment_id, order_by=['start_time DESC'], max_results=1)
+              if runs:
+                  print(runs[0].info.run_id)
+          " 2>/dev/null || echo "")
+          
+          if [ -n "$RUN_ID" ]; then
+            mlflow models build-docker \
+              --model-uri "runs:/${RUN_ID}/model" \
+              --name "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:latest" \
+              --enable-mlserver
+            
+            docker push "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:latest"
+            docker tag "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:latest" \
+                        "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:run-${{ github.run_number }}"
+            docker push "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:run-${{ github.run_number }}"
+            
+            echo "Docker image pushed: ${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:latest"
+          fi
+
+      - name: Output Docker Hub link
+        run: |
+          echo "Docker Hub: https://hub.docker.com/r/${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier"
