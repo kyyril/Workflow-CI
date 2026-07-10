@@ -24,16 +24,18 @@ jobs:
           pip install mlflow==2.19.0 pandas numpy scikit-learn matplotlib seaborn
 
       - name: Train model with MLflow
-        working-directory: MLProject
         run: |
-          python modelling.py
+          mlflow run MLProject --env-manager=local
 
       - name: Upload MLflow artifacts to GitHub
         uses: actions/upload-artifact@v4
         with:
           name: mlflow-artifacts-${{ github.run_number }}
-          path: MLProject/mlruns/
+          path: |
+            MLProject/mlruns/
+            mlruns/
           retention-days: 30
+          if-no-files-found: warn
 
       - name: Login to Docker Hub
         continue-on-error: true
