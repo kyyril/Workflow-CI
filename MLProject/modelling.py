@@ -61,8 +61,7 @@ def log_feature_importance(model, feature_names, run_dir: str):
     return fi_path, fi_json_path
 
 
-def run_training():
-    mlflow.set_experiment(MLFLOW_EXPERIMENT)
+def _train_and_log():
     X_train, X_test, y_train, y_test = load_data(DATASET_PATH)
 
     params = {
@@ -72,56 +71,67 @@ def run_training():
         'random_state': 42
     }
 
-    with mlflow.start_run(run_name=f"CI-RF-n{N_ESTIMATORS}"):
-        model = RandomForestClassifier(**params)
-        model.fit(X_train, y_train)
+    model = RandomForestClassifier(**params)
+    model.fit(X_train, y_train)
 
-        y_pred = model.predict(X_test)
-        y_prob = model.predict_proba(X_test)[:, 1]
+    y_pred = model.predict(X_test)
+    y_prob = model.predict_proba(X_test)[:, 1]
 
-        acc = accuracy_score(y_test, y_pred)
-        f1 = f1_score(y_test, y_pred)
-        prec = precision_score(y_test, y_pred)
-        rec = recall_score(y_test, y_pred)
-        roc_auc = roc_auc_score(y_test, y_prob)
-        cv_scores = cross_val_score(model, X_train, y_train, cv=5, scoring='accuracy')
+    acc = accuracy_score(y_test, y_pred)
+    f1 = f1_score(y_test, y_pred)
+    prec = precision_score(y_test, y_pred)
+    rec = recall_score(y_test, y_pred)
+    roc_auc = roc_auc_score(y_test, y_prob)
+    cv_scores = cross_val_score(model, X_train, y_train, cv=5, scoring='accuracy')
 
-        mlflow.log_params(params)
-        mlflow.log_metric('accuracy', acc)
-        mlflow.log_metric('f1_score', f1)
-        mlflow.log_metric('precision', prec)
-        mlflow.log_metric('recall', rec)
-        mlflow.log_metric('roc_auc', roc_auc)
-        mlflow.log_metric('cv_mean_accuracy', cv_scores.mean())
-        mlflow.log_metric('cv_std_accuracy', cv_scores.std())
-        mlflow.log_metric('train_accuracy', accuracy_score(y_train, model.predict(X_train)))
+    mlflow.log_params(params)
+    mlflow.log_metric('accuracy', acc)
+    mlflow.log_metric('f1_score', f1)
+    mlflow.log_metric('precision', prec)
+    mlflow.log_metric('recall', rec)
+    mlflow.log_metric('roc_auc', roc_auc)
+    mlflow.log_metric('cv_mean_accuracy', cv_scores.mean())
+    mlflow.log_metric('cv_std_accuracy', cv_scores.std())
+    mlflow.log_metric('train_accuracy', accuracy_score(y_train, model.predict(X_train)))
 
-        tmp_dir = '/tmp/mlflow_artifacts'
-        os.makedirs(tmp_dir, exist_ok=True)
+    tmp_dir = os.path.join(os.path.dirname(__file__), '_tmp_artifacts')
+    os.makedirs(tmp_dir, exist_ok=True)
 
-        cm_path = log_confusion_matrix(y_test, y_pred, tmp_dir)
-        fi_path, fi_json_path = log_feature_importance(model, list(X_train.columns), tmp_dir)
+    cm_path = log_confusion_matrix(y_test, y_pred, tmp_dir)
+    fi_path, fi_json_path = log_feature_importance(model, list(X_train.columns), tmp_dir)
 
-        report = classification_report(y_test, y_pred, target_names=['No Disease', 'Disease'])
-        report_path = os.path.join(tmp_dir, 'classification_report.txt')
-        with open(report_path, 'w') as f:
-            f.write(report)
+    report = classification_report(y_test, y_pred, target_names=['No Disease', 'Disease'])
+    report_path = os.path.join(tmp_dir, 'classification_report.txt')
+    with open(report_path, 'w') as f:
+        f.write(report)
 
-        mlflow.log_artifact(cm_path, artifact_path='plots')
-        mlflow.log_artifact(fi_path, artifact_path='plots')
-        mlflow.log_artifact(fi_json_path, artifact_path='data')
-        mlflow.log_artifact(report_path, artifact_path='reports')
+    mlflow.log_artifact(cm_path, artifact_path='plots')
+    mlflow.log_artifact(fi_path, artifact_path='plots')
+    mlflow.log_artifact(fi_json_path, artifact_path='data')
+    mlflow.log_artifact(report_path, artifact_path='reports')
 
-        mlflow.sklearn.log_model(
-            model, artifact_path='model',
-            registered_model_name='HeartDiseaseClassifier',
-            input_example=X_test.head(5),
-            signature=mlflow.models.infer_signature(X_train, y_train)
-        )
+    mlflow.sklearn.log_model(
+        model, artifact_path='model',
+        registered_model_name='HeartDiseaseClassifier',
+        input_example=X_test.head(5),
+        signature=mlflow.models.infer_signature(X_train, y_train)
+    )
 
-        print(f"[CI] Training complete!")
-        print(f"[CI] Accuracy: {acc:.4f} | F1: {f1:.4f} | AUC: {roc_auc:.4f}")
-        print(f"[CI] Run ID: {mlflow.active_run().info.run_id}")
+    run = mlflow.active_run()
+    run_id = run.info.run_id if run else 'N/A'
+    print(f"[CI] Training complete!")
+    print(f"[CI] Accuracy: {acc:.4f} | F1: {f1:.4f} | AUC: {roc_auc:.4f}")
+    print(f"[CI] Run ID: {run_id}")
+
+
+def run_training():
+    # mlflow run already starts a run; only start one when invoked directly
+    if mlflow.active_run() is not None:
+        _train_and_log()
+    else:
+        mlflow.set_experiment(MLFLOW_EXPERIMENT)
+        with mlflow.start_run(run_name=f"CI-RF-n{N_ESTIMATORS}"):
+            _train_and_log()
 
 
 if __name__ == '__main__':

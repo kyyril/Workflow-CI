@@ -46,11 +46,15 @@ jobs:
 
       - name: Build and push Docker image
         continue-on-error: true
-        working-directory: MLProject
         run: |
           set -e
+          export MLFLOW_TRACKING_URI="${GITHUB_WORKSPACE}/mlruns"
+          if [ ! -d "$MLFLOW_TRACKING_URI" ]; then
+            export MLFLOW_TRACKING_URI="${GITHUB_WORKSPACE}/MLProject/mlruns"
+          fi
           RUN_ID=$(python -c "
-          import mlflow
+          import mlflow, os
+          mlflow.set_tracking_uri(os.environ['MLFLOW_TRACKING_URI'])
           client = mlflow.MlflowClient()
           exp = client.get_experiment_by_name('Heart-Disease-CI')
           if exp:
