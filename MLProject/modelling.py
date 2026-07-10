@@ -125,13 +125,14 @@ def _train_and_log():
 
 
 def run_training():
-    # mlflow run already starts a run; only start one when invoked directly
-    if mlflow.active_run() is not None:
-        _train_and_log()
-    else:
+    # Under `mlflow run`, MLFLOW_RUN_ID is set — attach to that run.
+    # Do not call set_experiment() in that case (experiment mismatch).
+    under_mlflow_run = bool(os.environ.get("MLFLOW_RUN_ID"))
+    if not under_mlflow_run:
         mlflow.set_experiment(MLFLOW_EXPERIMENT)
-        with mlflow.start_run(run_name=f"CI-RF-n{N_ESTIMATORS}"):
-            _train_and_log()
+
+    with mlflow.start_run(run_name=None if under_mlflow_run else f"CI-RF-n{N_ESTIMATORS}"):
+        _train_and_log()
 
 
 if __name__ == '__main__':

@@ -25,7 +25,7 @@ jobs:
 
       - name: Train model with MLflow
         run: |
-          mlflow run MLProject --env-manager=local
+          mlflow run MLProject --env-manager=local --experiment-name Heart-Disease-CI
 
       - name: Upload MLflow artifacts to GitHub
         uses: actions/upload-artifact@v4
