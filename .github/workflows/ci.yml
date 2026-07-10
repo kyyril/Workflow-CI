@@ -23,39 +23,30 @@ jobs:
         run: |
           pip install mlflow==2.19.0 pandas numpy scikit-learn matplotlib seaborn
 
-      - name: Train model
+      - name: Train model with MLflow
         working-directory: MLProject
         run: |
           python modelling.py
 
-      - name: Upload MLflow artifacts
+      - name: Upload MLflow artifacts to GitHub
         uses: actions/upload-artifact@v4
         with:
           name: mlflow-artifacts-${{ github.run_number }}
           path: MLProject/mlruns/
           retention-days: 30
 
-      - name: Set up Docker Buildx
-        run: |
-          docker buildx version || echo "Docker Buildx not available"
-
       - name: Login to Docker Hub
-        env:
-          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
-        run: |
-          if [ -n "$DOCKER_USERNAME" ] && [ -n "$DOCKER_PASSWORD" ]; then
-            docker login -u "$DOCKER_USERNAME" -p "$DOCKER_PASSWORD"
-            echo "DOCKER_LOGIN_SUCCESS=true" >> $GITHUB_ENV
-          else
-            echo "DOCKER_LOGIN_SUCCESS=false" >> $GITHUB_ENV
-            echo "Docker Hub secrets not set, skipping Docker push"
-          fi
+        continue-on-error: true
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Build and push Docker image
-        if: env.DOCKER_LOGIN_SUCCESS == 'true'
+        continue-on-error: true
         working-directory: MLProject
         run: |
+          set -e
           RUN_ID=$(python -c "
           import mlflow
           client = mlflow.MlflowClient()
@@ -64,23 +55,15 @@ jobs:
               runs = client.search_runs(exp.experiment_id, order_by=['start_time DESC'], max_results=1)
               if runs:
                   print(runs[0].info.run_id)
-          " 2>/dev/null || echo "")
-
-          if [ -n "$RUN_ID" ]; then
-            mlflow models build-docker \
-              --model-uri "runs:/${RUN_ID}/model" \
-              --name "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:latest" \
-              --enable-mlserver
-
-            docker push "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:latest"
-            docker tag "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:latest" \
-                        "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:run-${{ github.run_number }}"
-            docker push "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:run-${{ github.run_number }}"
-
-            echo "Docker image pushed to ${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier"
+          ")
+          echo "RUN_ID=$RUN_ID"
+          if [ -z "$RUN_ID" ]; then
+            echo "No run found, skip docker"
+            exit 0
           fi
-
-      - name: Output Docker Hub link
-        if: env.DOCKER_LOGIN_SUCCESS == 'true'
-        run: |
-          echo "Docker Hub: https://hub.docker.com/r/${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier"
+          mlflow models build-docker \
+            --model-uri "runs:/${RUN_ID}/model" \
+            --name "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:latest" \
+            --enable-mlserver
+          docker push "${{ secrets.DOCKER_USERNAME }}/heart-disease-classifier:latest"
+          echo "Docker image pushed"
