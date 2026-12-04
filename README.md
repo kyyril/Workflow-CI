@@ -1,4 +1,4 @@
-# Workflow-CI — Automated MLflow & Docker CI Pipeline
+# Workflow-CI - Automated MLflow & Docker CI Pipeline
 
 [![CI - MLflow Training Pipeline](https://github.com/kyyril/Workflow-CI/actions/workflows/ci.yml/badge.svg)](https://github.com/kyyril/Workflow-CI/actions/workflows/ci.yml)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
